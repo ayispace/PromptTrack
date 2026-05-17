@@ -3,10 +3,11 @@ package main
 import (
 	"log"
 	"prompttrack/internal/api"
+	"prompttrack/internal/middleware"
 	"prompttrack/pkg/db"
-	"time"
-	
 	"prompttrack/pkg/redis"
+	"time"
+
 	"github.com/gin-gonic/gin"
 	"github.com/spf13/viper"
 )
@@ -15,8 +16,7 @@ func main() {
 	log.Println("启动服务...")
 	var err error
 
-	db.InitConfig()
-	redis.InitRedis()
+	initConfig()
 
 	for i := 0; i < 3; i++ {
 		err = db.InitDB()
@@ -30,8 +30,8 @@ func main() {
 	if err != nil {
 		log.Fatalf("连接失败超过三次，程序退出: %v", err)
 	}
-
 	db.MigrateDB()
+	redis.InitRedis()
 
 	log.Println("启动Gin服务...")
 	r := gin.Default()
@@ -43,13 +43,16 @@ func main() {
 
 	// API v1 routes
 	v1 := r.Group("/api/v1")
-	prompts := v1.Group("/prompts")
 	{
-		prompts.POST("", api.CreatePromptHandler)
-		prompts.GET("", api.ListPromptsHandler)
-		prompts.GET("/:id", api.GetPromptHandler)
-		prompts.PATCH("/:id", api.UpdatePromptHandler)
-		prompts.DELETE("/:id", api.DeletePromptHandler)
+		prompts := v1.Group("/prompts")
+		prompts.Use(middleware.RateLimitMiddleware(10, time.Minute)) // 每分钟限制10次请求
+		{
+			prompts.POST("", api.CreatePromptHandler)
+			prompts.GET("", api.ListPromptsHandler)
+			prompts.GET("/:id", api.GetPromptHandler)
+			prompts.PATCH("/:id", api.UpdatePromptHandler)
+			prompts.DELETE("/:id", api.DeletePromptHandler)
+		}
 	}
 
 	log.Println("Gin服务准备启动，监听在8080端口")
@@ -58,11 +61,10 @@ func main() {
 	}
 }
 
-
 func initConfig() {
-    viper.SetConfigFile(".env")
-    viper.AutomaticEnv()
-    if err := viper.ReadInConfig(); err != nil {
-        log.Println("No .env file found, using environment variables")
-    }
+	viper.SetConfigFile(".env")
+	viper.AutomaticEnv()
+	if err := viper.ReadInConfig(); err != nil {
+		log.Println("No .env file found, using environment variables")
+	}
 }
